@@ -37,6 +37,7 @@ th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--bd);white-sp
 #ov{position:fixed;inset:0;background:rgba(0,0,0,.55);overflow:auto;padding:16px 12px;z-index:20}
 .sheet{background:#fff;color:#111;max-width:720px;margin:auto;padding:20px;border-radius:12px}.sheet th,.sheet td{border-color:#ddd}.sheet small{color:#555}
 .ih{display:flex;justify-content:space-between;align-items:center;gap:10px;border-bottom:2px solid #1f4e46;padding-bottom:8px;margin-bottom:10px}.ih img{width:64px;border-radius:6px}.bar{display:flex;gap:8px;margin-bottom:12px}
+.hint{font-size:12px;color:var(--mu);margin-top:4px}
 @media print{body>:not(#ov){display:none!important}#ov{position:static;background:none;padding:0}.noprint{display:none!important}.sheet{padding:0}}
 </style>
 </head>
@@ -52,7 +53,7 @@ const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 const $=i=>document.getElementById(i),val=i=>$(i).value.trim(),today=()=>new Date().toLocaleDateString('en-CA');
 const sum=(a,f)=>a.reduce((s,x)=>s+f(x),0);
 let ME=null,ADM=false,NAME='',ALL=false,ST='load',MODE='login',tab='pedidos',D=[],DF=today(),DC='',NP=false;
-let C=[],P=[],PR=[],G=[],BUS='';
+let C=[],P=[],PR=[],G=[],BUS='',PBUS='',PSEL='';
 const ESTADOS=['Pendiente','Enviado','En camino','Entregado'];
 const norm=s=>String(s??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
 const tot=p=>sum(p.items,l=>l.precio*l.cant),cost=p=>sum(p.items,l=>l.costo*l.cant),ut=p=>tot(p)-cost(p),pag=p=>sum(p.pagos,x=>x.m),sal=p=>tot(p)-pag(p);
@@ -89,6 +90,7 @@ function draw(){
  $('app').innerHTML=({clientes:vC,pedidos:vP,pagos:vG,estados:vE,proveedores:vPR,gastos:vGS})[tab]();
  if($('pc'))deuda();
  if($('bus'))filtrar();
+ if($('pbus'))syncPagoSelect(true);
 }
 /* Registro e inicio de sesión */
 function gate(){
@@ -111,7 +113,7 @@ async function doAuth(){
    await enter(data.user)}
   else{const {data,error}=await sb.auth.signInWithPassword({email,password});if(error)throw new Error(tr(error));await enter(data.user)}}
  catch(e){$('er').textContent=e.message}}
-async function logout(){await sb.auth.signOut();ST='auth';ME=null;ALL=false;BUS='';C=[];P=[];PR=[];G=[];D=[];NP=false;draw()}
+async function logout(){await sb.auth.signOut();ST='auth';ME=null;ALL=false;BUS='';PBUS='';PSEL='';C=[];P=[];PR=[];G=[];D=[];NP=false;draw()}
 /* Clientes */
 function vC(){return `<div class="card"><h2>Nuevo cliente</h2><div class="grid">
 <div><label>Nombre</label><input id="cn"></div><div><label>Teléfono</label><input id="ct"></div>
@@ -192,17 +194,68 @@ function editP(id){
  };
 }
 /* Pagos */
+function pagosDebFiltrados(){
+ const q=norm(PBUS);
+ return P.filter(p=>sal(p)>0).filter(p=>{
+  if(!q)return true;
+  const c=C.find(x=>x.id===p.c)||{};
+  return norm(`${c.nombre||''} ${p.num||''} ${c.ciudad||''} ${c.tel||''}`).includes(q);
+ });
+}
+function syncPagoSelect(keepAmount=false){
+ const sel=$('ps'),info=$('pres'),amt=$('pm');
+ if(!sel)return;
+ const list=pagosDebFiltrados();
+ if(!list.length){
+  sel.innerHTML='<option value="">Sin coincidencias</option>';
+  if(info)info.textContent='No hay pedidos pendientes que coincidan con la búsqueda.';
+  if(amt&&!keepAmount)amt.value='';
+  return;
+ }
+ if(!list.some(p=>p.id===PSEL))PSEL=list[0].id;
+ sel.innerHTML=list.map(p=>`<option value="${p.id}" ${p.id===PSEL?'selected':''}>${esc(cn(p.c))} · ${p.num} · debe ${M(sal(p))}</option>`).join('');
+ const chosen=list.find(p=>p.id===sel.value)||list[0];
+ PSEL=chosen.id;
+ if(info)info.textContent=`${list.length} ${list.length===1?'pedido coincide':'pedidos coinciden'} · Saldo de ${cn(chosen.c)}: ${M(sal(chosen))}`;
+ if(amt&&(!keepAmount||!amt.value))amt.value=sal(chosen);
+}
+function onPagoSelect(){
+ const sel=$('ps');if(!sel)return;
+ PSEL=sel.value;
+ const p=P.find(x=>x.id===PSEL);
+ if(p&&$('pm'))$('pm').value=sal(p);
+ syncPagoSelect(true);
+}
+function abonarCliente(clienteId){
+ const c=C.find(x=>x.id===clienteId);
+ const pend=P.filter(p=>p.c===clienteId&&sal(p)>0);
+ PBUS=c?c.nombre:'';
+ PSEL=pend[0]?pend[0].id:'';
+ draw();
+ if($('pbus')){$('pbus').focus();if($('pm')&&pend[0])$('pm').value=sal(pend[0])}
+}
 function vG(){
  const deb=P.filter(p=>sal(p)>0),ac=C.filter(c=>P.some(p=>p.c===c.id));
  return `<div class="kp"><div><small>Cobrado</small><b class="pos">${M(sum(P,pag))}</b></div><div><small>Por cobrar</small><b class="${sum(P,sal)>0?'neg':'pos'}">${M(sum(P,sal))}</b></div><div><small>Pedidos con saldo</small><b>${deb.length}</b></div></div>
-<div class="card"><h2>Registrar abono</h2>${deb.length?`<div class="grid">
-<div><label>Pedido</label><select id="ps" onchange="$('pm').value=sal(P.find(x=>x.id===val('ps')))">${deb.map(p=>`<option value="${p.id}">${p.num} · ${esc(cn(p.c))} · debe ${M(sal(p))}</option>`).join('')}</select></div>
-<div><label>Valor del abono</label><input id="pm" type="number" min="1" value="${sal(deb[0])}"></div>
+<div class="card"><h2>Registrar abono</h2>${deb.length?`
+<div class="grid" style="margin-bottom:8px">
+ <div style="grid-column:1 / -1">
+  <label for="pbus">Buscar cliente o factura</label>
+  <div style="display:flex;gap:8px">
+   <input id="pbus" type="search" placeholder="Escribe el nombre del cliente, factura o ciudad…" value="${esc(PBUS)}" oninput="PBUS=this.value;syncPagoSelect(false)">
+   ${PBUS?`<button type="button" class="btn l" onclick="PBUS='';PSEL='';draw()">Limpiar</button>`:''}
+  </div>
+  <div id="pres" class="hint"></div>
+ </div>
+</div>
+<div class="grid">
+<div><label>Pedido pendiente</label><select id="ps" onchange="onPagoSelect()"></select></div>
+<div><label>Valor del abono</label><input id="pm" type="number" min="1"></div>
 <div><label>Forma de pago</label>${selMet('pmet')}</div>
 <div><label>Fecha en que abonó</label><input id="pg" type="date" value="${today()}"></div>
 <div><label>Nota (opcional)</label><input id="pn"></div>
 <button class="btn" onclick="addPago()">Registrar abono</button></div>`:'<div class="empty">No hay pedidos con saldo pendiente.</div>'}</div>
-<div class="card"><h2>Deuda por cliente</h2><div class="tw">${ac.length?`<table style="min-width:520px"><tr><th>Cliente</th><th>Total pedidos</th><th>Abonado</th><th>Debe</th></tr>`+ac.map(c=>{const ps=P.filter(p=>p.c===c.id),d=sum(ps,sal);return `<tr><td>${esc(c.nombre)}</td><td>${M(sum(ps,tot))}</td><td>${M(sum(ps,pag))}</td><td class="${d>0?'neg':'pos'}"><b>${M(d)}</b></td></tr>`}).join('')+'</table>':'<div class="empty">Aún no hay pedidos.</div>'}</div></div>`}
+<div class="card"><h2>Deuda por cliente</h2><div class="tw">${ac.length?`<table style="min-width:580px"><tr><th>Cliente</th><th>Total pedidos</th><th>Abonado</th><th>Debe</th><th></th></tr>`+ac.map(c=>{const ps=P.filter(p=>p.c===c.id),d=sum(ps,sal);return `<tr><td>${esc(c.nombre)}</td><td>${M(sum(ps,tot))}</td><td>${M(sum(ps,pag))}</td><td class="${d>0?'neg':'pos'}"><b>${M(d)}</b></td><td>${d>0?`<button class="btn l" style="padding:4px 10px" onclick="abonarCliente('${c.id}')">Abonar</button>`:''}</td></tr>`}).join('')+'</table>':'<div class="empty">Aún no hay pedidos.</div>'}</div></div>`}
 function addPago(){const p=P.find(x=>x.id===val('ps')),m=+val('pm');if(!p||!(m>0))return;if(m>sal(p)){alert('El abono supera el saldo del pedido ('+M(sal(p))+').');return}const met=val('pmet'),nota=val('pn');if(!met){alert('Elige si pagó en efectivo o transferencia.');return}
  act(()=>ok(sb.rpc('registrar_abono',{p_pedido:+p.id,p_fecha:val('pg')||today(),p_monto:m,p_nota:nota?met+' · '+nota:met})))}
 /* Búsqueda y estados */
@@ -343,3 +396,4 @@ draw();
 </script>
 </body>
 </html>
+```[cite: 1]
