@@ -49,17 +49,19 @@ th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--bd);white-sp
 <script>
 const M=n=>new Intl.NumberFormat('es-CO',{style:'currency',currency:'COP',maximumFractionDigits:0}).format(n||0);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const $=i=>document.getElementById(i),val=i=>$(i).value.trim(),today=()=>new Date().toISOString().slice(0,10);
+const $=i=>document.getElementById(i),val=i=>$(i).value.trim(),today=()=>new Date().toLocaleDateString('en-CA');
 const sum=(a,f)=>a.reduce((s,x)=>s+f(x),0);
 let ME=null,ADM=false,NAME='',ALL=false,ST='load',MODE='login',tab='pedidos',D=[],DF=today(),DC='',NP=false;
-let C=[],P=[],PR=[],G=[];
+let C=[],P=[],PR=[],G=[],BUS='';
+const ESTADOS=['Pendiente','Enviado','En camino','Entregado'];
+const norm=s=>String(s??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
 const tot=p=>sum(p.items,l=>l.precio*l.cant),cost=p=>sum(p.items,l=>l.costo*l.cant),ut=p=>tot(p)-cost(p),pag=p=>sum(p.pagos,x=>x.m),sal=p=>tot(p)-pag(p);
 const prDeuda=pr=>sum(pr.movs.filter(m=>m.tipo==='deuda'),m=>m.monto);
 const prAbono=pr=>sum(pr.movs.filter(m=>m.tipo==='abono'),m=>m.monto);
 const prSaldo=pr=>prDeuda(pr)-prAbono(pr);
 const cn=i=>(C.find(x=>x.id===i)||{}).nombre||'—';
 const rl=l=>esc(l.nombre);
-const TABS={clientes:'Clientes',pedidos:'Pedidos',pagos:'Pagos',proveedores:'Proveedores',gastos:'Gastos'};
+const TABS={clientes:'Clientes',pedidos:'Pedidos',pagos:'Pagos',estados:'Estado de pedidos',proveedores:'Proveedores',gastos:'Gastos'};
 if(!window.CFG||/TU-PROYECTO/.test(CFG.url)){document.body.innerHTML='<p style="padding:20px">Falta configurar <b>config.js</b> con tu URL y clave de Supabase (ver LEEME.md).</p>';throw new Error('config')}
 const sb=supabase.createClient(CFG.url,CFG.key);
 const MSG={'Invalid login credentials':'Correo o contraseña incorrectos.','User already registered':'Ese correo ya está registrado.','Email not confirmed':'Debes confirmar tu correo antes de entrar.'};
@@ -73,7 +75,7 @@ async function loadAll(){
  if(!ALL){cq=cq.eq('usuario_id',ME);pq=pq.eq('usuario_id',ME);prq=prq.eq('usuario_id',ME);gq=gq.eq('usuario_id',ME)}
  const [c,p,pr,g]=await Promise.all([ok(cq),ok(pq),ok(prq),ok(gq)]);
  C=c.map(x=>({id:String(x.id),nombre:x.nombre,tel:x.telefono,mail:x.correo,ciudad:x.ciudad,u:x.usuario_id,uname:x.perfiles?.nombre||'—'}));
- P=p.map(x=>({id:String(x.id),num:x.numero,fecha:x.fecha,c:String(x.cliente_id),u:x.usuario_id,uname:x.perfiles?.nombre||'—',items:x.pedido_items.slice().sort((a,b)=>a.id-b.id).map(i=>({id:String(i.id),nombre:i.producto||'Producto',cant:i.cantidad,precio:+i.precio,costo:+i.costo})),pagos:x.pagos.slice().sort((a,b)=>a.fecha.localeCompare(b.fecha)).map(g=>({f:g.fecha,m:+g.monto,n:g.nota||''}))}));
+ P=p.map(x=>({id:String(x.id),num:x.numero,estado:x.estado||'Pendiente',fecha:x.fecha,c:String(x.cliente_id),u:x.usuario_id,uname:x.perfiles?.nombre||'—',items:x.pedido_items.slice().sort((a,b)=>a.id-b.id).map(i=>({id:String(i.id),nombre:i.producto||'Producto',cant:i.cantidad,precio:+i.precio,costo:+i.costo})),pagos:x.pagos.slice().sort((a,b)=>a.fecha.localeCompare(b.fecha)).map(g=>({f:g.fecha,m:+g.monto,n:g.nota||''}))}));
  PR=pr.map(x=>({id:String(x.id),nombre:x.nombre,tel:x.telefono||'',mail:x.correo||'',ciudad:x.ciudad||'',u:x.usuario_id,uname:x.perfiles?.nombre||'—',movs:(x.proveedor_movimientos||[]).slice().sort((a,b)=>b.fecha.localeCompare(a.fecha)||b.id-a.id).map(m=>({id:String(m.id),tipo:m.tipo,fecha:m.fecha,monto:+m.monto,nota:m.nota||''}))}));
  G=g.map(x=>({id:String(x.id),fecha:x.fecha,concepto:x.concepto,cat:x.categoria||'',monto:+x.monto,nota:x.nota||'',u:x.usuario_id,uname:x.perfiles?.nombre||'—'}));
  draw()}
@@ -84,8 +86,9 @@ function draw(){
  $('hd').innerHTML=`<img src="logo.jpg" alt="JM Select"><div class="t"><b>JM Select</b>${ok?`<small>${esc(NAME)}${ADM?' · administrador':''}</small>`:''}</div>${ok&&ADM?`<label style="margin:0"><input type="checkbox" ${ALL?'checked':''} onchange="ALL=this.checked;loadAll()"> Ver todo el equipo</label>`:''}${ok?'<button class="btn l" onclick="logout()">Salir</button>':''}`;
  if(!ok){$('nav').innerHTML='';$('app').innerHTML=gate();return}
  $('nav').innerHTML=Object.entries(TABS).map(([k,n])=>`<button class="${k===tab?'on':''}" onclick="go('${k}')">${n}</button>`).join('');
- $('app').innerHTML=({clientes:vC,pedidos:vP,pagos:vG,proveedores:vPR,gastos:vGS})[tab]();
+ $('app').innerHTML=({clientes:vC,pedidos:vP,pagos:vG,estados:vE,proveedores:vPR,gastos:vGS})[tab]();
  if($('pc'))deuda();
+ if($('bus'))filtrar();
 }
 /* Registro e inicio de sesión */
 function gate(){
@@ -108,7 +111,7 @@ async function doAuth(){
    await enter(data.user)}
   else{const {data,error}=await sb.auth.signInWithPassword({email,password});if(error)throw new Error(tr(error));await enter(data.user)}}
  catch(e){$('er').textContent=e.message}}
-async function logout(){await sb.auth.signOut();ST='auth';ME=null;ALL=false;C=[];P=[];PR=[];G=[];D=[];NP=false;draw()}
+async function logout(){await sb.auth.signOut();ST='auth';ME=null;ALL=false;BUS='';C=[];P=[];PR=[];G=[];D=[];NP=false;draw()}
 /* Clientes */
 function vC(){return `<div class="card"><h2>Nuevo cliente</h2><div class="grid">
 <div><label>Nombre</label><input id="cn"></div><div><label>Teléfono</label><input id="ct"></div>
@@ -129,10 +132,10 @@ function vP(){
 <div><label>Precio de venta</label><input id="pp" type="number" min="0" placeholder="300000"></div>
 <button class="btn" onclick="addLine()">+ Agregar producto</button></div>
 ${D.length?`<div class="tw"><table style="min-width:520px"><tr><th>Producto</th><th>Cant.</th><th>Costo</th><th>Precio</th><th>Utilidad</th><th></th></tr>${D.map((l,i)=>`<tr><td>${rl(l)}</td><td>${l.cant}</td><td>${M(l.costo)}</td><td>${M(l.precio)}</td><td class="${l.precio>=l.costo?'pos':'neg'}">${M((l.precio-l.costo)*l.cant)}</td><td><button class="x" onclick="D.splice(${i},1);keep();draw()">✕</button></td></tr>`).join('')}<tr><td colspan="3"><b>Total a cobrar</b></td><td><b>${M(dt)}</b></td><td class="${du>=0?'pos':'neg'}"><b>${M(du)}</b></td><td></td></tr></table></div>`:'<div class="empty">Agrega uno o más productos al pedido.</div>'}
-<div class="grid" style="margin-top:10px"><div><label>Abono inicial (opcional)</label><input id="pa" type="number" min="0" value="0"></div><button class="btn" onclick="addP()">Registrar pedido y factura</button><button class="btn l" onclick="NP=false;D=[];draw()">Cancelar</button></div>`:'<button class="btn" onclick="NP=true;draw()">+ Agregar nuevo pedido</button>';
+<div class="grid" style="margin-top:10px"><div><label>Abono inicial (opcional)</label><input id="pa" type="number" min="0" value="0"></div><div><label>Forma de pago del abono</label>${selMet('pam')}</div><div><label>Fecha del abono</label><input id="paf" type="date" value="${today()}"></div><button class="btn" onclick="addP()">Registrar pedido y factura</button><button class="btn l" onclick="NP=false;D=[];draw()">Cancelar</button></div>`:'<button class="btn" onclick="NP=true;draw()">+ Agregar nuevo pedido</button>';
  return `<div class="kp"><div><small>Ventas</small><b>${M(v)}</b></div><div><small>Costos</small><b>${M(k)}</b></div><div><small>Utilidad</small><b class="${u>=0?'pos':'neg'}">${M(u)}</b></div><div><small>Margen</small><b>${v?Math.round(u/v*100):0}%</b></div></div>
 <div class="card"><h2>Nuevo pedido</h2>${form}</div>
-<div class="card"><h2>Pedidos (${P.length})</h2><div class="tw">${P.length?`<table style="min-width:900px"><tr><th>Fecha</th><th>Cliente</th>${ALL?'<th>Responsable</th>':''}<th>Productos</th><th>Total</th><th>Pagado</th><th>Saldo</th><th>Utilidad</th><th>Factura</th><th></th></tr>`+P.slice().sort((a,b)=>b.fecha.localeCompare(a.fecha)||b.num.localeCompare(a.num)).map(p=>`<tr><td>${p.fecha}</td><td>${esc(cn(p.c))}</td>${ALL?`<td>${esc(p.uname)}</td>`:''}<td style="white-space:normal;min-width:160px">${p.items.map(rl).join(', ')}</td><td>${M(tot(p))}</td><td>${M(pag(p))}</td><td class="${sal(p)>0?'neg':'pos'}">${M(sal(p))}</td><td class="${ut(p)>=0?'pos':'neg'}">${M(ut(p))}</td><td><button class="btn" style="padding:4px 10px" onclick="inv('${p.id}')">${p.num}</button></td><td style="white-space:nowrap"><button class="x" style="color:var(--tx)" title="Editar precios" onclick="editP('${p.id}')">✎</button><button class="x" title="Eliminar" onclick="del('pedidos','${p.id}')">✕</button></td></tr>`).join('')+'</table>':'<div class="empty">Aún no hay pedidos.</div>'}</div></div>`}
+<div class="card"><h2>Pedidos (${P.length})</h2>${buscador()}<div class="tw">${P.length?`<table style="min-width:900px"><tr><th>Fecha</th><th>Cliente</th>${ALL?'<th>Responsable</th>':''}<th>Productos</th><th>Total</th><th>Pagado</th><th>Saldo</th><th>Utilidad</th><th>Factura</th><th></th></tr>`+P.slice().sort((a,b)=>b.fecha.localeCompare(a.fecha)||b.num.localeCompare(a.num)).map(p=>`<tr data-c="${esc(norm(cn(p.c)))}"><td>${p.fecha}</td><td>${esc(cn(p.c))}</td>${ALL?`<td>${esc(p.uname)}</td>`:''}<td style="white-space:normal;min-width:160px">${p.items.map(rl).join(', ')}</td><td>${M(tot(p))}</td><td>${M(pag(p))}</td><td class="${sal(p)>0?'neg':'pos'}">${M(sal(p))}</td><td class="${ut(p)>=0?'pos':'neg'}">${M(ut(p))}</td><td><button class="btn" style="padding:4px 10px" onclick="inv('${p.id}')">${p.num}</button></td><td style="white-space:nowrap"><button class="x" style="color:var(--tx)" title="Editar precios" onclick="editP('${p.id}')">✎</button><button class="x" title="Eliminar" onclick="del('pedidos','${p.id}')">✕</button></td></tr>`).join('')+'</table>':'<div class="empty">Aún no hay pedidos.</div>'}</div></div>`}
 function deuda(){const d=sum(P.filter(p=>p.c===val('pc')),sal);$('deuda').innerHTML=d>0?`Este cliente debe: <b class="neg">${M(d)}</b>`:'<span class="pos">Este cliente está al día</span>'}
 function keep(){if($('pf')){DF=val('pf');DC=val('pc')}}
 function addLine(){keep();const n=val('pn2');if(!n){alert('Escribe el nombre del producto.');return}D.push({nombre:n,cant:+val('pq')||1,precio:+val('pp')||0,costo:+val('pk')||0});draw()}
@@ -140,7 +143,10 @@ async function addP(){
  if(!D.length){alert('Agrega al menos un producto al pedido.');return}
  const t=sum(D,l=>l.precio*l.cant),a=+val('pa')||0;
  if(a>t){alert('El abono no puede ser mayor al total del pedido.');return}
- try{const id=await ok(sb.rpc('crear_pedido',{p_fecha:val('pf')||today(),p_cliente:+val('pc'),p_items:D,p_abono:a}));
+ const met=val('pam'),fa=val('paf')||today();
+ if(a>0&&!met){alert('Elige si el abono fue en efectivo o transferencia.');return}
+ try{const id=await ok(sb.rpc('crear_pedido',{p_fecha:val('pf')||today(),p_cliente:+val('pc'),p_items:D,p_abono:0}));
+  if(a>0){try{await ok(sb.rpc('registrar_abono',{p_pedido:+id,p_fecha:fa,p_monto:a,p_nota:met}))}catch(e){alert('El pedido se creó, pero el abono no se guardó. Regístralo en Pagos. '+e.message)}}
   D=[];DC='';DF=today();NP=false;await loadAll();inv(String(id))}catch(e){alert(e.message)}}
 function editP(id){
  const p=P.find(x=>x.id===id);if(!p)return;
@@ -192,11 +198,24 @@ function vG(){
 <div class="card"><h2>Registrar abono</h2>${deb.length?`<div class="grid">
 <div><label>Pedido</label><select id="ps" onchange="$('pm').value=sal(P.find(x=>x.id===val('ps')))">${deb.map(p=>`<option value="${p.id}">${p.num} · ${esc(cn(p.c))} · debe ${M(sal(p))}</option>`).join('')}</select></div>
 <div><label>Valor del abono</label><input id="pm" type="number" min="1" value="${sal(deb[0])}"></div>
-<div><label>Fecha</label><input id="pg" type="date" value="${today()}"></div>
+<div><label>Forma de pago</label>${selMet('pmet')}</div>
+<div><label>Fecha en que abonó</label><input id="pg" type="date" value="${today()}"></div>
 <div><label>Nota (opcional)</label><input id="pn"></div>
 <button class="btn" onclick="addPago()">Registrar abono</button></div>`:'<div class="empty">No hay pedidos con saldo pendiente.</div>'}</div>
 <div class="card"><h2>Deuda por cliente</h2><div class="tw">${ac.length?`<table style="min-width:520px"><tr><th>Cliente</th><th>Total pedidos</th><th>Abonado</th><th>Debe</th></tr>`+ac.map(c=>{const ps=P.filter(p=>p.c===c.id),d=sum(ps,sal);return `<tr><td>${esc(c.nombre)}</td><td>${M(sum(ps,tot))}</td><td>${M(sum(ps,pag))}</td><td class="${d>0?'neg':'pos'}"><b>${M(d)}</b></td></tr>`}).join('')+'</table>':'<div class="empty">Aún no hay pedidos.</div>'}</div></div>`}
-function addPago(){const p=P.find(x=>x.id===val('ps')),m=+val('pm');if(!p||!(m>0))return;if(m>sal(p)){alert('El abono supera el saldo del pedido ('+M(sal(p))+').');return}act(()=>ok(sb.rpc('registrar_abono',{p_pedido:+p.id,p_fecha:val('pg')||today(),p_monto:m,p_nota:val('pn')})))}
+function addPago(){const p=P.find(x=>x.id===val('ps')),m=+val('pm');if(!p||!(m>0))return;if(m>sal(p)){alert('El abono supera el saldo del pedido ('+M(sal(p))+').');return}const met=val('pmet'),nota=val('pn');if(!met){alert('Elige si pagó en efectivo o transferencia.');return}
+ act(()=>ok(sb.rpc('registrar_abono',{p_pedido:+p.id,p_fecha:val('pg')||today(),p_monto:m,p_nota:nota?met+' · '+nota:met})))}
+/* Búsqueda y estados */
+const selMet=id=>`<select id="${id}"><option value="">Selecciona…</option><option>Efectivo</option><option>Transferencia</option></select>`;
+function buscador(){return `<div style="margin-bottom:10px"><label for="bus">Buscar por cliente</label><input id="bus" type="search" placeholder="Escribe el nombre del cliente" value="${esc(BUS)}" oninput="BUS=this.value;filtrar()"><div id="res" style="font-size:13px;color:var(--mu);margin-top:4px"></div></div>`}
+function filtrar(){const q=norm(BUS);let n=0;document.querySelectorAll('tr[data-c]').forEach(f=>{const v=f.dataset.c.includes(q);f.style.display=v?'':'none';if(v)n++});$('res').textContent=q?(n?n+(n===1?' pedido encontrado':' pedidos encontrados'):'No hay pedidos de ese cliente.'):''}
+function vE(){
+ const orden=P.slice().sort((a,b)=>b.fecha.localeCompare(a.fecha)||b.num.localeCompare(a.num));
+ return `<div class="kp">${ESTADOS.map(e=>`<div><small>${e}</small><b>${P.filter(p=>p.estado===e).length}</b></div>`).join('')}</div>
+<div class="card"><h2>Estado de pedidos</h2>${buscador()}<div class="tw">${P.length?`<table><tr><th>Pedido</th><th>Fecha</th><th>Cliente</th><th>Productos</th><th>Estado</th></tr>${orden.map(p=>`<tr data-c="${esc(norm(cn(p.c)))}"><td>${p.num}</td><td>${p.fecha}</td><td>${esc(cn(p.c))}</td><td style="white-space:normal;min-width:160px">${p.items.map(rl).join(', ')}</td><td><select style="min-width:130px" onchange="setEstado('${p.id}',this.value)">${ESTADOS.map(e=>`<option ${e===p.estado?'selected':''}>${e}</option>`).join('')}</select></td></tr>`).join('')}</table>`:'<div class="empty">Aún no hay pedidos.</div>'}</div></div>`}
+async function setEstado(id,estado){
+ try{const r=await ok(sb.from('pedidos').update({estado}).eq('id',id).select());if(!r.length)throw new Error('No se pudo guardar. Revisa los permisos en Supabase.')}catch(e){alert(e.message)}
+ await loadAll()}
 /* Gastos */
 function vGS(){
  const tt=sum(G,g=>g.monto),mes=today().slice(0,7),tm=sum(G.filter(g=>g.fecha.startsWith(mes)),g=>g.monto);
@@ -315,6 +334,7 @@ o.innerHTML=`<div class="sheet"><div class="bar noprint"><button class="btn" onc
 <div class="ih"><div style="display:flex;align-items:center;gap:10px"><img src="logo.jpg" alt=""><div><h2 style="margin:0">JM Select</h2><small>Factura de venta</small></div></div><div style="text-align:right"><b>${p.num}</b><br><small>Fecha: ${p.fecha}</small><br><small>Atendió: ${esc(p.uname)}</small></div></div>
 <p><b>Cliente:</b> ${esc(c.nombre||'—')}<br>${esc(c.tel||'')} ${esc(c.mail||'')}<br>${esc(c.ciudad||'')}</p>
 <div class="tw"><table style="min-width:480px"><tr><th>Producto</th><th>Cant.</th><th>Precio unit.</th><th>Subtotal</th></tr>${p.items.map(l=>`<tr><td>${rl(l)}</td><td>${l.cant}</td><td>${M(l.precio)}</td><td>${M(l.precio*l.cant)}</td></tr>`).join('')}</table></div>
+${p.pagos.length?`<h2 style="margin-top:14px">Abonos</h2><div class="tw"><table style="min-width:360px"><tr><th>Fecha</th><th>Forma de pago / nota</th><th>Valor</th></tr>${p.pagos.map(a=>`<tr><td>${a.f}</td><td>${esc(a.n||'—')}</td><td>${M(a.m)}</td></tr>`).join('')}</table></div>`:''}
 <div style="text-align:right;margin-top:12px"><h2>Total: ${M(tot(p))}</h2>Abonado: ${M(pag(p))}<br><b>Saldo pendiente: ${M(sal(p))}</b></div></div>`;
 document.body.appendChild(o)}
 /* Inicio */
